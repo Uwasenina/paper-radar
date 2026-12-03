@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling>=1.21.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "paper-radar"
+version = "2.0.0"
+description = "Weekly reading list of new research papers from OpenAlex, with a focus on Rwandan institutions"
+readme = { file = "README.md", content-type = "text/markdown" }
+license = { file = "LICENSE" }
+keywords = ["openalex", "research papers", "rwanda", "data gathering"]
+authors = [{ name = "Yvonne Uwase" }]
+classifiers = [
+	"Programming Language :: Python :: 3",
+	"License :: OSI Approved :: MIT License",
+	"Operating System :: OS Independent",
+]
+requires-python = ">=3.9"
+dependencies = [
+	"requests>=2.28",
+	"pandas>=2",
+	"python-dotenv>=1",
+]
+
+[project.optional-dependencies]
+notebooks = ["jupyter", "matplotlib>=3.5"]
+docs = [
+	"jupyter-book>=1,<2",
+	"matplotlib>=3.5",
+]
+dev = ["pre-commit", "ruff", "codespell"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/paper_radar"]
+
+[tool.codespell]
+skip = "./docs/_build,./_build,./docs/bibliography.bib,*.csv,*.ipynb,./.venv"
+
+[tool.ruff]
+line-length = 110
+extend-exclude = ["notebooks"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]

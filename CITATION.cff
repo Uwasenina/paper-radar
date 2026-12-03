@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "Paper Radar: a weekly reading list of new research papers from OpenAlex"
+version: 2.0.0
+date-released: 2026-12-03
+license: MIT
+authors:
+  - given-names: Yvonne
+    family-names: Uwase
+    affiliation: African Institute for Mathematical Sciences (AIMS) Rwanda
+keywords:
+  - OpenAlex
+  - research papers
+  - Rwanda
+  - data gathering
+abstract: >-
+  A Python program that collects new research papers from the OpenAlex API
+  on configurable topics and from authors at Rwandan institutions, stores
+  them in a CSV file without duplicates, scores them, and emails a weekly
+  reading list grouped by topic.

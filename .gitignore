@@ -1,0 +1,28 @@
+# Secrets: never commit these
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Jupyter and Jupyter Book
+.ipynb_checkpoints/
+_build/
+docs/_build/
+
+# Files made by each run (outputs/papers.csv is kept: it is a deliverable)
+outputs/last_run.txt
+outputs/*.tmp
+cron.log
+
+# Input data stays local, as in the World Bank template
+data/*
+!data/.gitkeep
+
+# LibreOffice lock files (made while a file is open)
+.~lock.*

@@ -1,0 +1,301 @@
+"""Simple tests for Paper Radar. Run with: python tests/test_paper_radar.py
+
+The records below are small hand-made examples shaped like OpenAlex answers.
+They are test inputs, not real papers. No internet or secrets are needed.
+"""
+
+import os
+import smtplib
+import sys
+import tempfile
+import traceback
+from types import SimpleNamespace
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import main  # noqa: E402
+from paper_radar import config, email_sender, openalex, processing, scoring, storage  # noqa: E402
+
+
+def make_work(work_id, title, country="RW", doi=None, search_topic="", citations=3, is_oa=True):
+    authorships = []
+    for number in range(1, 7):
+        authorships.append(
+            {
+                "author": {"display_name": "Author " + str(number)},
+                "institutions": [
+                    {"display_name": "University A", "country_code": "US"},
+                    {"display_name": "University B", "country_code": "US"},
+                ],
+            }
+        )
+    # The 6th author (outside the first five) is the only one in `country`
+    authorships[5]["institutions"] = [{"display_name": "University of Rwanda", "country_code": country}]
+    return {
+        "id": "https://openalex.org/" + work_id,
+        "doi": doi,
+        "title": title,
+        "publication_date": "2026-11-20",
+        "authorships": authorships,
+        "primary_location": {"source": {"display_name": "Example Journal"}},
+        "open_access": {"is_oa": is_oa},
+        "best_oa_location": {"pdf_url": "https://example.org/paper.pdf"} if is_oa else None,
+        "cited_by_count": citations,
+        "abstract_inverted_index": {"We": [0], "study": [1], "sensor": [2], "networks": [3]},
+        "search_topic": search_topic,
+    }
+
+
+def use_temporary_files():
+    folder = tempfile.mkdtemp()
+    config.CSV_FILE = os.path.join(folder, "outputs", "papers.csv")
+    config.LAST_RUN_FILE = os.path.join(folder, "outputs", "last_run.txt")
+
+
+def fake_response(status_code, answer):
+    return SimpleNamespace(status_code=status_code, text=str(answer), json=lambda: answer)
+
+
+def test_reconstruct_abstract():
+    assert processing.reconstruct_abstract({"world": [1], "Hello": [0], "again": [3], "hello": [2]}) == (
+        "Hello world hello again"
+    )
+    assert processing.reconstruct_abstract(None) == ""
+
+
+def test_standardise_work():
+    work = make_work("W1", "  Deep   learning for\n IoT ", doi="https://doi.org/10.1/ABC")
+    paper = processing.standardise_work(work)
+    assert paper["title"] == "Deep learning for IoT"
+    assert paper["doi"] == "10.1/abc"
+    assert paper["url"] == "https://doi.org/10.1/abc"
+    assert paper["openalex_id"] == "W1"
+    assert paper["authors"].count(";") == 4  # first five authors only
+    assert paper["countries"].split("; ")[0] == "US"  # each country listed once per author
+    assert paper["rwandan_author"] == "yes"  # found even as 6th author
+    assert paper["venue"] == "Example Journal"
+    assert paper["is_free"] == "yes" and paper["pdf_url"].endswith(".pdf")
+    assert paper["citation_count"] == "3"
+    # Topics come from the title and the rebuilt abstract ("sensor networks")
+    assert paper["topics"] == "Artificial Intelligence; Internet of Things; Wireless Sensor Networks"
+
+
+def test_missing_fields():
+    paper = processing.standardise_work({"title": "Only a title"})
+    assert paper["authors"] == "" and paper["doi"] == "" and paper["pdf_url"] == ""
+    assert paper["citation_count"] == ""  # never invented
+    assert paper["rwandan_author"] == "no"
+    # Papers with over 100 authors: the Rwanda search result is trusted
+    many_authors = make_work("W0", "Global burden study", country="US")
+    assert processing.standardise_work(many_authors)["rwandan_author"] == "no"
+    many_authors["found_by_rwanda_search"] = True
+    assert processing.standardise_work(many_authors)["rwandan_author"] == "yes"
+
+
+def test_topic_matching():
+    assert processing.match_topics("A patriot's history") == []  # "iot" inside a word
+    assert processing.match_topics("Neural networks and machine learning") == ["Artificial Intelligence"]
+    work = make_work("W2", "Maternal health in Rwanda")
+    work["abstract_inverted_index"] = {"Hospital": [0], "records": [1]}
+    assert processing.standardise_work(work)["topics"] == config.OTHER_RWANDA_TOPIC
+
+
+def test_remove_duplicates():
+    rwandan_copy = make_work("W3", "Maternal health in Rwanda", doi="10.5/x")
+    rwandan_copy["abstract_inverted_index"] = None
+    topic_copy = make_work("W3", "Maternal health in Rwanda", doi="10.5/x", search_topic="Internet of Things")
+    other = make_work("W4", "Another paper", country="KE", search_topic="Internet of Things")
+    papers = processing.process_works([rwandan_copy, topic_copy, other])
+    assert len(papers) == 2
+    assert papers[0]["topics"] == "Internet of Things; Wireless Sensor Networks"  # "Other" removed
+    assert papers[1]["rwandan_author"] == "no"
+
+
+def test_scoring():
+    paper = {
+        "title": "Deep learning on IoT devices",
+        "topics": "Artificial Intelligence; Internet of Things",
+        "citation_count": "7",
+        "is_free": "yes",
+        "pdf_url": "https://example.org/a.pdf",
+    }
+    # topics 2+2, both in the title +1+1, citations 5-19 = 2, free 2 + pdf 1
+    assert scoring.score_paper(paper) == 11
+    paper = {
+        "title": "x",
+        "topics": config.OTHER_RWANDA_TOPIC,
+        "citation_count": "",
+        "is_free": "no",
+        "pdf_url": "",
+    }
+    assert scoring.score_paper(paper) == 0
+
+
+def test_csv_and_dates():
+    use_temporary_files()
+    assert storage.read_last_run_date() is None
+    first = processing.process_works([make_work("W5", "First paper", citations=0)])
+    assert storage.save_new_papers(first, "2026-12-01") == 1
+    storage.mark_all_as_emailed()
+
+    # Next week: same paper with more citations, plus a new paper
+    again = processing.process_works(
+        [make_work("W5", "First paper", citations=25, search_topic="Internet of Things"),
+         make_work("W6", "Second paper")]
+    )  # fmt: skip
+    assert storage.save_new_papers(again, "2026-12-08") == 1
+
+    rows = storage.load_papers().to_dict("records")
+    assert len(rows) == 2
+    assert rows[0]["collected_date"] == "2026-12-01" and rows[0]["emailed"] == "yes"
+    assert rows[0]["citation_count"] == "25"  # updated
+    assert "Internet of Things" in rows[0]["topics"]
+    assert len(storage.get_unsent_papers()) == 1
+    storage.save_last_run_date("2026-12-08")
+    assert storage.read_last_run_date() == "2026-12-08"
+
+
+def test_cursor_pagination():
+    pages = {
+        "*": fake_response(200, {"results": [{"id": "W1"}, {"id": "W2"}], "meta": {"next_cursor": "c2"}}),
+        "c2": fake_response(200, {"results": [{"id": "W3"}], "meta": {"next_cursor": None}}),
+    }
+    asked = []
+
+    def stand_in_get(url, params, headers, timeout):
+        asked.append(params["cursor"])
+        return pages[params["cursor"]]
+
+    original_get, original_wait = openalex.requests.get, config.SECONDS_BETWEEN_PAGES
+    openalex.requests.get, config.SECONDS_BETWEEN_PAGES = stand_in_get, 0
+    try:
+        works = openalex.fetch_works("some filter", max_works=10)
+        capped = openalex.fetch_works("some filter", max_works=2)
+    finally:
+        openalex.requests.get, config.SECONDS_BETWEEN_PAGES = original_get, original_wait
+    assert [work["id"] for work in works] == ["W1", "W2", "W3"]
+    assert asked == ["*", "c2", "*"]  # the capped search stopped after page 1
+    assert len(capped) == 2
+
+
+def test_api_errors():
+    answers = [fake_response(429, "slow down"), fake_response(200, {"results": []})]
+    original_get, original_sleep = openalex.requests.get, openalex.time.sleep
+    openalex.time.sleep = lambda seconds: None
+    try:
+        openalex.requests.get = lambda url, params, headers, timeout: answers.pop(0)
+        assert openalex.get_page({}) == {"results": []}  # retried after 429
+
+        openalex.requests.get = lambda url, params, headers, timeout: fake_response(401, "Invalid key")
+        try:
+            openalex.get_page({})
+            raise AssertionError("401 must raise")
+        except RuntimeError as error:
+            assert "API key" in str(error)
+    finally:
+        openalex.requests.get, openalex.time.sleep = original_get, original_sleep
+
+    original_key = config.OPENALEX_API_KEY
+    config.OPENALEX_API_KEY = ""
+    try:
+        openalex.fetch_papers("2026-11-01", "2026-12-01")
+        raise AssertionError("missing key must raise")
+    except RuntimeError as error:
+        assert "OPENALEX_API_KEY" in str(error)
+    finally:
+        config.OPENALEX_API_KEY = original_key
+
+
+def test_email_order():
+    rows = [
+        {"title": "Closed", "is_free": "no", "score": "9", "topics": "Internet of Things"},
+        {"title": "Free low", "is_free": "yes", "score": "2", "topics": "Internet of Things"},
+        {"title": "Free high", "is_free": "yes", "score": "5", "topics": "Internet of Things; Other"},
+    ]
+    for row in rows:
+        row.update({"publication_date": "2026-11-20", "authors": "A", "venue": "", "citation_count": "",
+                    "url": "https://example.org", "pdf_url": "", "rwandan_author": "no"})  # fmt: skip
+    groups = email_sender.group_by_topic(rows)
+    assert [paper["title"] for paper in groups["Internet of Things"]] == ["Free high", "Free low", "Closed"]
+    assert email_sender.topic_order(groups) == ["Internet of Things", "Other"]
+    assert "<b>Free high</b>" in email_sender.build_email_html(rows)
+
+
+def run_main_with_stand_ins(works, sent_emails):
+    original_fetch, original_smtp = openalex.fetch_papers, smtplib.SMTP_SSL
+
+    class StandInServer:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def login(self, user, password):
+            pass
+
+        def send_message(self, message):
+            sent_emails.append(message["Subject"])
+            return {}
+
+    openalex.fetch_papers = lambda start_date, end_date: works
+    smtplib.SMTP_SSL = StandInServer
+    try:
+        main.main()
+    finally:
+        openalex.fetch_papers, smtplib.SMTP_SSL = original_fetch, original_smtp
+
+
+def test_main_workflow():
+    use_temporary_files()
+    config.GMAIL_ADDRESS, config.GMAIL_APP_PASSWORD, config.EMAIL_RECIPIENTS = "a@b.c", "x", "a@b.c"
+    sent = []
+    run_main_with_stand_ins([make_work("W7", "A paper")], sent)
+    assert len(sent) == 1 and storage.read_last_run_date() is not None
+    run_main_with_stand_ins([make_work("W7", "A paper")], sent)
+    assert len(sent) == 1  # nothing new: no empty email
+
+    # Email failure: the paper stays unsent and nothing is lost
+    config.GMAIL_APP_PASSWORD = ""
+    run_main_with_stand_ins([make_work("W8", "Another paper")], sent)
+    assert len(storage.get_unsent_papers()) == 1 and len(storage.load_papers()) == 2
+
+
+def test_api_failure_keeps_data():
+    use_temporary_files()
+    storage.save_new_papers(processing.process_works([make_work("W9", "Saved paper")]), "2026-12-01")
+    storage.save_last_run_date("2026-12-01")
+
+    def failing_fetch(start_date, end_date):
+        raise RuntimeError("Could not reach OpenAlex.")
+
+    original_fetch = openalex.fetch_papers
+    openalex.fetch_papers = failing_fetch
+    try:
+        main.main()
+        raise AssertionError("main must stop")
+    except SystemExit as stop:
+        assert stop.code == 1
+    finally:
+        openalex.fetch_papers = original_fetch
+    assert len(storage.load_papers()) == 1 and storage.read_last_run_date() == "2026-12-01"
+
+
+if __name__ == "__main__":
+    tests = [value for name, value in list(globals().items()) if name.startswith("test_")]
+    failed = 0
+    for test in tests:
+        try:
+            test()
+            print("PASS", test.__name__)
+        except Exception:
+            failed += 1
+            print("FAIL", test.__name__)
+            traceback.print_exc()
+    print()
+    print(len(tests) - failed, "of", len(tests), "tests passed")
+    if failed:
+        sys.exit(1)
