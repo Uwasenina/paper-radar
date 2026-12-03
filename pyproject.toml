@@ -23,10 +23,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-notebooks = ["jupyter", "matplotlib>=3.5"]
+notebooks = ["jupyter", "matplotlib>=3.10.9"]
 docs = [
 	"jupyter-book>=1,<2",
-	"matplotlib>=3.5",
+	"matplotlib>=3.10.9",
 ]
 dev = ["pre-commit", "ruff", "codespell"]
 
