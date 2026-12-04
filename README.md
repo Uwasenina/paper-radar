@@ -10,6 +10,7 @@ Researchers starting out want to follow their field and see what researchers at 
 2. It keeps the important information about each paper in a CSV file, with each paper only once.
 3. Every week it emails the new papers grouped by topic, with free-to-read papers first.
 4. It runs once a week by itself with Linux cron.
+5. A simple web page (Streamlit) shows the collected papers and lets people subscribe to the weekly email.
 
 ## Features
 
@@ -23,6 +24,8 @@ Researchers starting out want to follow their field and see what researchers at 
 | Each paper only once | Duplicates merged by DOI and OpenAlex ID, in one run and across runs |
 | Weekly email | Gmail with an App Password; grouped by topic, free papers first; no email when nothing is new |
 | Weekly execution | Linux cron |
+| Web interface | `app.py` (Streamlit): statistics, search, filters, paper list, subscription form |
+| Subscriptions | SQLite database `outputs/subscribers.db`; each subscriber gets only their topics; unsubscribe link in every email |
 | Optional: score | Topic match + citations + free to read; see the Scoring section below |
 
 ### Deviation from the assignment: OpenAlex only
@@ -46,18 +49,23 @@ The structure follows the [World Bank Data Lab project template](https://github.
 
 ```text
 paper-radar/
-├── main.py                    runs the whole workflow
+├── main.py                    runs the whole workflow (used by cron)
+├── app.py                     Streamlit web interface
+├── requirements.txt           packages to install
+├── .streamlit/config.toml     colours of the web interface
 ├── src/paper_radar/
 │   ├── config.py              topics and settings
 │   ├── openalex.py            downloads papers from OpenAlex (cursor paging)
 │   ├── processing.py          cleans papers, matches topics, removes duplicates
 │   ├── scoring.py             optional paper score
 │   ├── storage.py             CSV file and last run date
+│   ├── subscriptions.py       email subscriptions (SQLite)
 │   └── email_sender.py        builds and sends the weekly email
 ├── tests/test_paper_radar.py  tests (no internet or secrets needed)
 ├── outputs/                   files made by the program
 │   ├── papers.csv             all collected papers
-│   └── last_run.txt           date of the last successful run
+│   ├── last_run.txt           date of the last successful run
+│   └── subscribers.db         email subscriptions (not committed: contains emails)
 ├── notebooks/explore-papers.ipynb   exploration of the collected papers
 ├── docs/                      Jupyter Book documentation and bibliography.bib
 ├── data/                      input data (unused, kept from the template)
@@ -75,6 +83,8 @@ paper-radar/
 - **requests**: sends the API requests.
 - **pandas**: reads and writes the CSV file.
 - **python-dotenv**: loads the API key and email settings from `.env`.
+- **streamlit**: the web interface.
+- **sqlite3** (built into Python): stores the email subscriptions.
 - **smtplib** (built into Python): sends the email through Gmail.
 - **matplotlib** and **jupyter** (only for the notebook).
 
@@ -87,10 +97,10 @@ git clone <your-repository-url> paper-radar
 cd paper-radar
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e .
+pip install -r requirements.txt
 ```
 
-`pip install -e .` installs the `paper_radar` package and its three dependencies. To also run the notebook, use `pip install -e ".[notebooks]"`.
+`pip install -r requirements.txt` installs the `paper_radar` package and its four dependencies (`pip install -e .` does the same). To also run the notebook, use `pip install -e ".[notebooks]"`.
 
 ## Configuration
 
@@ -103,6 +113,7 @@ pip install -e .
 | `GMAIL_ADDRESS` | Gmail address that sends the report |
 | `GMAIL_APP_PASSWORD` | A 16-letter Gmail **App Password** (<https://myaccount.google.com/apppasswords>), not your normal password. 2-Step Verification must be on. Write it without spaces. |
 | `EMAIL_RECIPIENTS` | Who receives the report; separate several addresses with commas |
+| `APP_URL` | Address of the web interface, used in the unsubscribe link of subscriber emails (default `http://localhost:8501`) |
 | `FIRST_RUN_START_DATE` | Publication date to start from on the first run, for example `2026-11-01` |
 
 `.env` is listed in `.gitignore`, so your secrets never go to GitHub.
@@ -176,6 +187,34 @@ papers = pd.read_csv("outputs/papers.csv", encoding="utf-8-sig")
 ```
 
 The notebook `notebooks/explore-papers.ipynb` explores the data with charts.
+
+## Web interface
+
+Start it with:
+
+```bash
+streamlit run app.py
+```
+
+It opens at <http://localhost:8501>. One page shows:
+
+1. **Header**: what Paper Radar collects and the date of the last update.
+2. **Statistics**: total papers, Rwanda-affiliated papers and open-access papers, counted from `outputs/papers.csv`.
+3. **Filters**: a search box (title, author, institution or venue), topics, and "only papers with an author at a Rwandan institution".
+4. **Research papers**: title (linked), authors with their institutions, publication date, venue, citations, topics, open-access badge, and links to the paper and free PDF.
+5. **Rwanda research**: papers with a Rwandan author have a blue edge and a *Rwanda* badge. Each author affiliated with a Rwandan institution is shown in blue with 🇷🇼, using the country codes OpenAlex gives for that author's institutions. When the Rwandan author is not among the five stored authors (OpenAlex found them through its Rwanda filter), the card says "+ a Rwandan co-author not listed here".
+6. **Weekly email**: email address, topics, a Rwanda-only checkbox and a Subscribe button. An email address can only subscribe once. The *Unsubscribe* section removes an address.
+
+The page only reads the CSV and saves subscriptions. It never downloads papers and never sends email; that stays the job of `main.py` and cron. Currently every collected paper has a Rwandan author (see "Which papers are collected"), so the Rwanda filter and checkbox change nothing yet; they will matter if papers without a Rwandan author are ever collected.
+
+### Subscriptions and the weekly email
+
+Subscriptions are stored in `outputs/subscribers.db` (SQLite: email, topics, Rwanda-only, a secret unsubscribe code and the date). When cron runs `main.py`:
+
+- `EMAIL_RECIPIENTS` from `.env` still receive the full report, as before (it can be left empty if there are subscribers).
+- Each subscriber receives only the new papers on their topics (and, if they asked, only papers with a Rwandan author). Nobody is emailed when no new paper matches.
+- Every subscriber email ends with an **Unsubscribe** link (`APP_URL/?unsubscribe=<secret code>`). Opening it on the web page removes the subscriber. The link only works while the web interface is running at `APP_URL`; otherwise, remove the address in the *Unsubscribe* section.
+- Papers are marked as emailed when at least one email was sent. If every email fails (for example a wrong Gmail password), they are tried again next run.
 
 ## Scoring (optional enhancement)
 

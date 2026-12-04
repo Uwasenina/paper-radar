@@ -18,6 +18,7 @@ docs/_build/
 # Files made by each run (outputs/papers.csv is kept: it is a deliverable)
 outputs/last_run.txt
 outputs/*.tmp
+outputs/subscribers.db
 cron.log
 
 # Input data stays local, as in the World Bank template

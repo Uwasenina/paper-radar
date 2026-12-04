@@ -1,7 +1,7 @@
 import sys
 from datetime import date, timedelta
 
-from paper_radar import config, email_sender, openalex, processing, storage
+from paper_radar import config, email_sender, openalex, processing, storage, subscriptions
 
 
 def get_start_date():
@@ -43,12 +43,41 @@ def send_unsent_papers(today):
     papers = storage.get_unsent_papers()
     if not papers:
         return "no new papers, nothing sent"
-    try:
-        email_sender.send_report(papers, today)
-    except RuntimeError as error:
-        return "FAILED, will retry next run: " + str(error)
+
+    subscribers = subscriptions.get_subscribers()
+    sent_count = 0
+    errors = []
+
+    # 1. The full report to EMAIL_RECIPIENTS in .env (as before)
+    if config.EMAIL_RECIPIENTS or not subscribers:
+        try:
+            email_sender.send_report(papers, today)
+            sent_count += 1
+        except RuntimeError as error:
+            errors.append(str(error))
+
+    # 2. Each subscriber gets only the papers on their topics (and Rwanda preference)
+    for subscriber in subscribers:
+        matches = subscriptions.matching_papers(papers, subscriber)
+        if not matches:
+            continue
+        link = subscriptions.unsubscribe_link(subscriber)
+        try:
+            email_sender.send_report(matches, today, subscriber["email"], link)
+            sent_count += 1
+        except RuntimeError as error:
+            errors.append(subscriber["email"] + ": " + str(error))
+
+    # Papers stay unsent (and are tried again next run) only when no email went out
+    if sent_count == 0:
+        if errors:
+            return "FAILED, will retry next run: " + "; ".join(errors)
+        return "no subscriber wants these papers, nothing sent"
     storage.mark_all_as_emailed()
-    return "sent " + str(len(papers)) + " papers"
+    status = "sent " + str(len(papers)) + " papers in " + str(sent_count) + " email(s)"
+    if errors:
+        status += "; some emails failed: " + "; ".join(errors)
+    return status
 
 
 def main():

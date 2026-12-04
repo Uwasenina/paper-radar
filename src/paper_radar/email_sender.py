@@ -48,7 +48,7 @@ def paper_to_html(paper):
     return text
 
 
-def build_email_html(papers):
+def build_email_html(papers, unsubscribe_url=""):
     groups = group_by_topic(papers)
     text = "<h2>Paper Radar: " + str(len(papers)) + " new papers</h2>"
     text += (
@@ -59,19 +59,27 @@ def build_email_html(papers):
         for paper in groups[topic]:
             text += paper_to_html(paper)
         text += "</ul>"
+    if unsubscribe_url:
+        text += "<hr><small>You subscribed to Paper Radar. "
+        text += "<a href='" + html.escape(unsubscribe_url) + "'>Unsubscribe</a></small>"
     return text
 
 
-def send_report(papers, report_date):
-    if not config.GMAIL_ADDRESS or not config.GMAIL_APP_PASSWORD or not config.EMAIL_RECIPIENTS:
+def send_report(papers, report_date, recipients=None, unsubscribe_url=""):
+    # Without recipients the report goes to EMAIL_RECIPIENTS from .env
+    if recipients is None:
+        recipients = config.EMAIL_RECIPIENTS
+    if not config.GMAIL_ADDRESS or not config.GMAIL_APP_PASSWORD or not recipients:
         raise RuntimeError("Set GMAIL_ADDRESS, GMAIL_APP_PASSWORD and EMAIL_RECIPIENTS in .env.")
 
     message = EmailMessage()
     message["Subject"] = "Paper Radar: " + str(len(papers)) + " new papers (" + report_date + ")"
     message["From"] = config.GMAIL_ADDRESS
-    message["To"] = config.EMAIL_RECIPIENTS
+    message["To"] = recipients
+    if unsubscribe_url:
+        message["List-Unsubscribe"] = "<" + unsubscribe_url + ">"
     message.set_content("Please open this email in an HTML-capable email program.")
-    message.add_alternative(build_email_html(papers), subtype="html")
+    message.add_alternative(build_email_html(papers, unsubscribe_url), subtype="html")
 
     try:
         with smtplib.SMTP_SSL(config.SMTP_SERVER, config.SMTP_PORT, timeout=60) as server:

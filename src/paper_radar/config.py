@@ -40,6 +40,10 @@ EXTRA_SEARCH_STEPS = 12
 OUTPUT_FOLDER = os.path.join(PROJECT_FOLDER, "outputs")
 CSV_FILE = os.path.join(OUTPUT_FOLDER, "papers.csv")
 LAST_RUN_FILE = os.path.join(OUTPUT_FOLDER, "last_run.txt")
+SUBSCRIBERS_DB = os.path.join(OUTPUT_FOLDER, "subscribers.db")  # weekly email subscriptions
+
+# Address of the Streamlit app, used in the unsubscribe link of each subscriber email
+APP_URL = os.getenv("APP_URL", "http://localhost:8501")
 
 # Gmail
 SMTP_SERVER = "smtp.gmail.com"

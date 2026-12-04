@@ -1,0 +1,8 @@
+# Packages for Paper Radar (the same list as pyproject.toml)
+requests>=2.28
+pandas>=2
+python-dotenv>=1
+streamlit>=1.37
+
+# Installs the paper_radar package itself from src/
+-e .

@@ -14,7 +14,17 @@ from types import SimpleNamespace
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import main  # noqa: E402
-from paper_radar import config, email_sender, openalex, processing, scoring, storage  # noqa: E402
+from paper_radar import (  # noqa: E402
+    config,
+    email_sender,
+    openalex,
+    processing,
+    scoring,
+    storage,
+    subscriptions,
+)
+
+PROJECT_FOLDER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def make_work(work_id, title, country="RW", doi=None, search_topic="", citations=3, is_oa=True):
@@ -50,6 +60,7 @@ def use_temporary_files():
     folder = tempfile.mkdtemp()
     config.CSV_FILE = os.path.join(folder, "outputs", "papers.csv")
     config.LAST_RUN_FILE = os.path.join(folder, "outputs", "last_run.txt")
+    config.SUBSCRIBERS_DB = os.path.join(folder, "outputs", "subscribers.db")
 
 
 def fake_response(status_code, answer):
@@ -246,7 +257,7 @@ def run_main_with_stand_ins(works, sent_emails):
             pass
 
         def send_message(self, message):
-            sent_emails.append(message["Subject"])
+            sent_emails.append(message)
             return {}
 
     openalex.fetch_papers = lambda start_date, end_date: works
@@ -313,6 +324,93 @@ def test_api_failure_keeps_data():
     finally:
         openalex.fetch_papers = original_fetch
     assert len(storage.load_papers()) == 1 and storage.read_last_run_date() == "2026-12-01"
+
+
+def test_subscriptions():
+    use_temporary_files()
+    saved, message = subscriptions.add_subscriber(" Ana@Example.com ", ["Internet of Things"], True)
+    assert saved, message
+    saved, message = subscriptions.add_subscriber("ana@example.com", ["Artificial Intelligence"], False)
+    assert not saved and "already subscribed" in message  # no duplicate emails
+    assert not subscriptions.add_subscriber("not-an-email", ["Internet of Things"], True)[0]
+    assert not subscriptions.add_subscriber("bob@example.com", [], True)[0]  # a topic is needed
+    assert [row["email"] for row in subscriptions.get_subscribers()] == ["ana@example.com"]
+
+    papers = [
+        {"title": "IoT", "topics": "Internet of Things", "rwandan_author": "yes"},
+        {"title": "IoT abroad", "topics": "Internet of Things", "rwandan_author": "no"},
+        {"title": "AI", "topics": "Artificial Intelligence", "rwandan_author": "yes"},
+    ]
+    subscriber = subscriptions.get_subscribers()[0]
+    assert [paper["title"] for paper in subscriptions.matching_papers(papers, subscriber)] == ["IoT"]
+    subscriber["rwanda_only"] = 0
+    assert len(subscriptions.matching_papers(papers, subscriber)) == 2
+
+    # Unsubscribe with the secret link code, then with the email address
+    assert subscriptions.unsubscribe_link(subscriber).endswith("?unsubscribe=" + subscriber["token"])
+    assert subscriptions.unsubscribe_by_token(subscriber["token"])
+    assert not subscriptions.unsubscribe_by_token(subscriber["token"])  # already used
+    assert subscriptions.add_subscriber("ana@example.com", ["Internet of Things"], True)[0]
+    assert subscriptions.unsubscribe_by_email("ANA@example.com")
+    assert subscriptions.get_subscribers() == []
+
+
+def test_subscriber_emails():
+    use_temporary_files()
+    config.GMAIL_ADDRESS, config.GMAIL_APP_PASSWORD, config.EMAIL_RECIPIENTS = "a@b.c", "x", ""
+    subscriptions.add_subscriber("iot@example.com", ["Internet of Things"], True)
+    subscriptions.add_subscriber("ai@example.com", ["Artificial Intelligence"], True)
+    iot_paper = make_work("W20", "Smart farming with IoT", search_topic="Internet of Things")
+    iot_paper["abstract_inverted_index"] = None
+    sent = []
+    run_main_with_stand_ins([iot_paper], sent)
+    # Only the IoT subscriber gets an email, with their own unsubscribe link
+    assert [message["To"] for message in sent] == ["iot@example.com"]
+    assert "?unsubscribe=" in message_html(sent[0]) and "?unsubscribe=" in sent[0]["List-Unsubscribe"]
+    assert storage.get_unsent_papers() == []
+
+
+def message_html(message):
+    return message.get_body(preferencelist=("html",)).get_content()
+
+
+def test_app():
+    from streamlit.testing.v1 import AppTest
+
+    use_temporary_files()
+    papers = processing.process_works(
+        [make_work("W30", "Deep learning for crops"), make_work("W31", "Sensor networks", is_oa=False)]
+    )
+    storage.save_new_papers(papers, "2026-12-01")
+    config.GMAIL_APP_PASSWORD = "x"
+    sent = []
+    original_smtp = smtplib.SMTP_SSL
+    smtplib.SMTP_SSL = lambda *args, **kwargs: sent.append("email")  # the page must never send emails
+    try:
+        app = AppTest.from_file(os.path.join(PROJECT_FOLDER, "app.py")).run()
+        assert not app.exception
+        assert [metric.value for metric in app.metric] == ["2", "2", "1"]
+        assert "Showing 2 of 2 papers" in app.caption[1].value
+
+        app.text_input[0].input("crops").run()
+        assert "Showing 1 of 2 papers" in app.caption[1].value
+
+        app.text_input[1].input("new@example.com").run()
+        app.button[0].click().run()
+        assert "is subscribed" in app.success[0].value
+        app.text_input[1].input("new@example.com").run()
+        app.button[0].click().run()
+        assert "already subscribed" in app.error[0].value
+    finally:
+        smtplib.SMTP_SSL = original_smtp
+    assert len(subscriptions.get_subscribers()) == 1 and sent == []
+
+    # Opening the unsubscribe link from the email removes the subscriber
+    token = subscriptions.get_subscribers()[0]["token"]
+    app = AppTest.from_file(os.path.join(PROJECT_FOLDER, "app.py"))
+    app.query_params["unsubscribe"] = token
+    app.run()
+    assert "unsubscribed" in app.info[0].value and subscriptions.get_subscribers() == []
 
 
 if __name__ == "__main__":
