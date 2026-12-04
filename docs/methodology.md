@@ -19,19 +19,17 @@ The assignment asks for papers on at least three chosen topics *plus* papers wit
 | Wireless Sensor Networks, worldwide | 118 |
 | At least one Rwandan author, any topic | 72 |
 
-A reading list of 12,000 papers a week is not usable, so the program runs two streams:
+A reading list of 12,000 papers a week is not usable, so the program keeps only papers that are on one of the topics **and** have at least one author at an institution whose country code is `RW`. For each topic, OpenAlex is searched with the topic's phrases in the title or abstract and the Rwanda filter together.
 
-1. **Rwandan stream:** every paper with an author at an institution whose country code is `RW`, with no limit (5,000 as a safety limit).
-2. **Topic stream:** for each topic, the 100 papers that best match the topic's phrases in the title or abstract (`MAX_PAPERS_PER_TOPIC`), worldwide.
+If a run finds fewer than 5 new papers (`MIN_PAPERS_PER_EMAIL`), older papers are searched, 30 days at a time and at most 12 times, so every email has at least 5 papers.
 
-Both streams use the publication date range from the last successful run (minus 30 days, to catch papers that OpenAlex adds late) to today, and cursor paging with 100 results per page.
+The searches use the publication date range from the last successful run (minus 30 days, to catch papers that OpenAlex adds late) to today, and cursor paging with 100 results per page.
 
 ## Cleaning and topic matching
 
 - Text is stripped of extra spaces and line breaks; DOIs are lower-cased without the `https://doi.org/` prefix.
 - Abstracts are rebuilt from OpenAlex's inverted index (each word with its positions). They are used only for topic matching and are not saved.
 - A paper matches a topic when one of the topic's phrases appears as whole words in its title or abstract (`iot` does not match `patriot`). Papers found by a topic search always keep that topic.
-- Rwandan papers that match no topic are grouped as *Other Rwandan research*.
 - `rwandan_author` is `yes` when any author (not only the first five) has a Rwandan institution. OpenAlex lists at most 100 authors per paper in search results, so papers found by the Rwandan search are always marked `yes`.
 
 ## Duplicates
@@ -49,7 +47,7 @@ The assignment suggests an optional score based on topic match, citations and fr
 
 | Part | Points |
 |---|---|
-| Each matched topic (not *Other Rwandan research*) | +2 |
+| Each matched topic | +2 |
 | A phrase of that topic is in the title | +1 per topic |
 | Citations: 1–4 / 5–19 / 20 or more | +1 / +2 / +3 |
 | Free to read | +2 |

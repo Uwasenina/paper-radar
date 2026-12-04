@@ -14,16 +14,14 @@ TOPICS = {
     "Wireless Sensor Networks": ["wireless sensor network", "sensor network"],
 }
 
-# Topic name for Rwandan papers that match none of the topics above
-OTHER_RWANDA_TOPIC = "Other Rwandan research"
+# Only papers with at least one author at a Rwandan institution AND at least one topic are kept
 RWANDA_COUNTRY_CODE = "RW"
 
 # OpenAlex API
 OPENALEX_URL = "https://api.openalex.org/works"
 OPENALEX_API_KEY = os.getenv("OPENALEX_API_KEY", "")
 PAGE_SIZE = 100  # maximum allowed by OpenAlex
-MAX_PAPERS_PER_TOPIC = 100  # worldwide topic searches return thousands of papers a week
-MAX_RWANDAN_PAPERS = 5000  # safety limit; a normal week has about 70
+MAX_PAPERS_PER_TOPIC = 2000  # safety limit per topic and search window
 SECONDS_BETWEEN_PAGES = 1
 MAX_RETRIES = 3
 USER_AGENT = "PaperRadar/2.0 (AIMS Rwanda student project)"
@@ -31,6 +29,12 @@ USER_AGENT = "PaperRadar/2.0 (AIMS Rwanda student project)"
 # Dates
 FIRST_RUN_START_DATE = os.getenv("FIRST_RUN_START_DATE", "2026-11-01")
 LOOKBACK_DAYS = 30  # OpenAlex often adds papers weeks after their publication date
+
+# Every email has at least this many new papers: when a run finds fewer,
+# older papers are searched, EXTRA_SEARCH_DAYS at a time, at most EXTRA_SEARCH_STEPS times
+MIN_PAPERS_PER_EMAIL = 5
+EXTRA_SEARCH_DAYS = 30
+EXTRA_SEARCH_STEPS = 12
 
 # Files made by the program
 OUTPUT_FOLDER = os.path.join(PROJECT_FOLDER, "outputs")

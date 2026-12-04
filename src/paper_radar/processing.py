@@ -79,15 +79,13 @@ def get_authors(work):
     return names, institutions, countries
 
 
-def get_topics(work, title, abstract, rwandan):
+def get_topics(work, title, abstract):
     topics = []
     if work.get("search_topic"):
         topics.append(work["search_topic"])
     for topic in match_topics(title + " " + abstract):
         if topic not in topics:
             topics.append(topic)
-    if not topics and rwandan:
-        topics.append(config.OTHER_RWANDA_TOPIC)
     return topics
 
 
@@ -128,7 +126,7 @@ def standardise_work(work):
         "is_free": "yes" if open_access.get("is_oa") else "no",
         "pdf_url": best_free_copy.get("pdf_url") or "",
         "citation_count": str(citation_count),
-        "topics": "; ".join(get_topics(work, title, abstract, rwandan)),
+        "topics": "; ".join(get_topics(work, title, abstract)),
         "rwandan_author": "yes" if rwandan else "no",
     }
 
@@ -163,8 +161,6 @@ def merge_papers(saved_paper, new_paper):
             for topic in new_paper["topics"].split("; "):
                 if topic not in topics:
                     topics.append(topic)
-            if len(topics) > 1 and config.OTHER_RWANDA_TOPIC in topics:
-                topics.remove(config.OTHER_RWANDA_TOPIC)
             saved_paper["topics"] = "; ".join(topics)
         elif field == "citation_count" and new_paper[field] != "":
             saved_paper[field] = new_paper[field]  # the newest count is the most up to date
@@ -193,10 +189,15 @@ def remove_duplicates(papers):
     return unique_papers
 
 
+def is_wanted(paper):
+    # At least one Rwandan author and at least one of the chosen topics
+    return paper["rwandan_author"] == "yes" and paper["topics"] != ""
+
+
 def process_works(works):
     papers = []
     for work in works:
         paper = standardise_work(work)
-        if paper["title"]:  # skip records without a title
+        if paper["title"] and is_wanted(paper):  # skip records without a title
             papers.append(paper)
     return remove_duplicates(papers)

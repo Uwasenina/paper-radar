@@ -6,7 +6,7 @@ Paper Radar is a Python program that builds a weekly reading list of new researc
 
 Researchers starting out want to follow their field and see what researchers at Rwandan universities publish. Checking several websites every week is tiring, and good papers slip past. Paper Radar does it automatically:
 
-1. It finds papers published since the last run on **at least three chosen topics**, **plus** papers with **at least one author at a Rwandan institution**.
+1. It finds papers published since the last run that have **at least one author at a Rwandan institution** and match **at least one of three chosen topics**. Every email has **at least 5 new papers**.
 2. It keeps the important information about each paper in a CSV file, with each paper only once.
 3. Every week it emails the new papers grouped by topic, with free-to-read papers first.
 4. It runs once a week by itself with Linux cron.
@@ -34,14 +34,11 @@ The assignment lists two sources, OpenAlex and arXiv. **This project intentional
 
 An earlier version also collected arXiv; it was removed to keep the project simple. Preprints are still found through OpenAlex (for example Research Square, medRxiv and Zenodo), but papers that exist only on arXiv and are not yet in OpenAlex can be missed.
 
-### Two collection streams
+### Which papers are collected
 
-Searching the three topics worldwide returns far too many papers: in one real week (26 November to 3 December 2026), Artificial Intelligence alone had 11,437 papers. So the program runs two streams:
+For each topic, OpenAlex is asked for papers that match the topic's phrases in the title or abstract **and** have at least one author at an institution in Rwanda (`authorships.institutions.country_code:RW`). Papers on none of the topics, and papers without a Rwandan author, are not kept.
 
-1. **Rwandan stream:** every new paper with an author at a Rwandan institution, any topic (about 70 a week).
-2. **Topic stream:** for each topic, the **100 best-matching** new papers worldwide (`MAX_PAPERS_PER_TOPIC`).
-
-Rwandan papers are labelled with every topic they match; those matching none are grouped as *Other Rwandan research*. See [docs/methodology.md](docs/methodology.md) for details.
+**At least 5 papers per email:** when a run finds fewer than 5 new papers (`MIN_PAPERS_PER_EMAIL`), it searches older papers, 30 days at a time and at most 12 times, until there are 5. See [docs/methodology.md](docs/methodology.md) for details.
 
 ## Project structure
 
@@ -124,7 +121,7 @@ Example output (real run, email not configured):
 ```text
 Last successful run: 2026-12-03 - searching papers published since 2026-11-03
 Collecting papers from OpenAlex...
-  Rwandan authors (any topic): 294 papers
+  Artificial Intelligence (Rwandan authors): 29 papers
   Artificial Intelligence (worldwide): 100 papers
   Internet of Things (worldwide): 100 papers
   Wireless Sensor Networks (worldwide): 100 papers
@@ -186,7 +183,7 @@ Each paper gets a simple score; a higher score means "read this first".
 
 | Part | Points |
 |---|---|
-| Each matched topic (not *Other Rwandan research*) | +2 |
+| Each matched topic | +2 |
 | A phrase of that topic appears in the title | +1 per topic |
 | Citations: 1–4 / 5–19 / 20 or more | +1 / +2 / +3 |
 | Free to read | +2 |
@@ -223,7 +220,7 @@ The GitHub Actions workflow `.github/workflows/gh-pages.yml` publishes it to Git
 ## Limitations
 
 - **OpenAlex only**: no arXiv (see the deviation above).
-- **Topic stream is capped** at 100 papers per topic per run; the rest of the worldwide papers are skipped.
+- **Only papers with a Rwandan author are kept**: papers on the topics by authors elsewhere are not collected.
 - **Topic matching is phrase matching** in titles and abstracts; it does not understand meaning.
 - **Late papers**: a paper added to OpenAlex more than 30 days after its publication date can be missed (`LOOKBACK_DAYS`).
 - **Missing data**: some OpenAlex records have no authors, venue or DOI; these cells stay empty.

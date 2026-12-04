@@ -97,18 +97,26 @@ def test_topic_matching():
     assert processing.match_topics("Neural networks and machine learning") == ["Artificial Intelligence"]
     work = make_work("W2", "Maternal health in Rwanda")
     work["abstract_inverted_index"] = {"Hospital": [0], "records": [1]}
-    assert processing.standardise_work(work)["topics"] == config.OTHER_RWANDA_TOPIC
+    assert processing.standardise_work(work)["topics"] == ""
+
+
+def test_only_rwandan_papers_on_topics():
+    no_topic = make_work("W10", "Maternal health in Rwanda")
+    no_topic["abstract_inverted_index"] = {"Hospital": [0], "records": [1]}
+    not_rwandan = make_work("W11", "Deep learning for crops", country="KE")
+    wanted = make_work("W12", "Deep learning for crops")
+    papers = processing.process_works([no_topic, not_rwandan, wanted])
+    assert [paper["openalex_id"] for paper in papers] == ["W12"]
 
 
 def test_remove_duplicates():
     rwandan_copy = make_work("W3", "Maternal health in Rwanda", doi="10.5/x")
     rwandan_copy["abstract_inverted_index"] = None
     topic_copy = make_work("W3", "Maternal health in Rwanda", doi="10.5/x", search_topic="Internet of Things")
-    other = make_work("W4", "Another paper", country="KE", search_topic="Internet of Things")
+    other = make_work("W4", "Another paper", search_topic="Internet of Things")
     papers = processing.process_works([rwandan_copy, topic_copy, other])
-    assert len(papers) == 2
-    assert papers[0]["topics"] == "Internet of Things; Wireless Sensor Networks"  # "Other" removed
-    assert papers[1]["rwandan_author"] == "no"
+    assert papers[0]["topics"] == "Internet of Things; Wireless Sensor Networks"
+    assert len(papers) == 2 and papers[1]["openalex_id"] == "W4"
 
 
 def test_scoring():
@@ -123,7 +131,7 @@ def test_scoring():
     assert scoring.score_paper(paper) == 11
     paper = {
         "title": "x",
-        "topics": config.OTHER_RWANDA_TOPIC,
+        "topics": "",
         "citation_count": "",
         "is_free": "no",
         "pdf_url": "",
@@ -262,6 +270,29 @@ def test_main_workflow():
     config.GMAIL_APP_PASSWORD = ""
     run_main_with_stand_ins([make_work("W8", "Another paper")], sent)
     assert len(storage.get_unsent_papers()) == 1 and len(storage.load_papers()) == 2
+
+
+def test_at_least_five_papers():
+    use_temporary_files()
+    config.GMAIL_ADDRESS, config.GMAIL_APP_PASSWORD, config.EMAIL_RECIPIENTS = "a@b.c", "x", "a@b.c"
+    windows = []
+
+    def stand_in_fetch(start_date, end_date):
+        # 2 papers in the normal window, then 2 more in each older window
+        number = len(windows)
+        windows.append((start_date, end_date))
+        return [make_work("W" + str(100 + 2 * number + extra), "Paper " + str(number)) for extra in range(2)]
+
+    original_fetch, original_send = openalex.fetch_papers, email_sender.send_report
+    sent = []
+    openalex.fetch_papers = stand_in_fetch
+    email_sender.send_report = lambda papers, report_date: sent.append(len(papers))
+    try:
+        main.main()
+    finally:
+        openalex.fetch_papers, email_sender.send_report = original_fetch, original_send
+    assert len(windows) == 3 and sent == [6]  # searched twice further back, then sent 6
+    assert windows[1][1] < windows[0][0]  # older window ends before the first one starts
 
 
 def test_api_failure_keeps_data():

@@ -87,23 +87,14 @@ def fetch_papers(start_date, end_date):
 
     all_works = []
 
-    # Stream 1: every paper with at least one author at a Rwandan institution
-    works = fetch_works(
-        rwanda_filter() + "," + date_filter(start_date, end_date), max_works=config.MAX_RWANDAN_PAPERS
-    )
-    for work in works:
-        work["search_topic"] = ""
-        work["found_by_rwanda_search"] = True
-    print("  Rwandan authors (any topic):", len(works), "papers")
-    all_works.extend(works)
-
-    # Stream 2: the best-matching papers worldwide for each topic
+    # For each topic: papers on the topic with at least one author at a Rwandan institution
     for topic_name, phrases in config.TOPICS.items():
-        filter_text = topic_filter(phrases) + "," + date_filter(start_date, end_date)
+        filter_text = rwanda_filter() + "," + topic_filter(phrases) + "," + date_filter(start_date, end_date)
         works = fetch_works(filter_text, max_works=config.MAX_PAPERS_PER_TOPIC)
         for work in works:
             work["search_topic"] = topic_name
-        print("  " + topic_name + " (worldwide):", len(works), "papers")
+            work["found_by_rwanda_search"] = True
+        print("  " + topic_name + " (Rwandan authors):", len(works), "papers")
         all_works.extend(works)
 
     return all_works

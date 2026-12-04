@@ -20,6 +20,25 @@ def get_start_date():
     return start_date.isoformat()
 
 
+def collect(start_date, end_date, today):
+    try:
+        works = openalex.fetch_papers(start_date, end_date)
+    except RuntimeError as error:
+        print("ERROR:", error)
+        print("The last run date was not changed, so the next run will try again.")
+        sys.exit(1)
+
+    papers = processing.process_works(works)
+    try:
+        new_count = storage.save_new_papers(papers, today)
+    except (OSError, ValueError) as error:
+        print("ERROR: could not save the CSV file:", error)
+        print("The last run date was not changed, so the next run will try again.")
+        sys.exit(1)
+    print("  Unique Rwandan papers on the topics:", len(papers), "(" + str(new_count) + " new)")
+    return new_count
+
+
 def send_unsent_papers(today):
     papers = storage.get_unsent_papers()
     if not papers:
@@ -37,28 +56,24 @@ def main():
     start_date = get_start_date()
 
     print("Collecting papers from OpenAlex...")
-    try:
-        works = openalex.fetch_papers(start_date, today)
-    except RuntimeError as error:
-        print("ERROR:", error)
-        print("Nothing was saved and the last run date was not changed.")
-        sys.exit(1)
+    new_count = collect(start_date, today, today)
 
-    papers = processing.process_works(works)
-    try:
-        new_count = storage.save_new_papers(papers, today)
-    except (OSError, ValueError) as error:
-        print("ERROR: could not save the CSV file:", error)
-        print("The last run date was not changed, so the next run will try again.")
-        sys.exit(1)
+    # Too few new papers for the email: search older papers, 30 days at a time
+    steps = 0
+    while (
+        len(storage.get_unsent_papers()) < config.MIN_PAPERS_PER_EMAIL and steps < config.EXTRA_SEARCH_STEPS
+    ):
+        end_date = date.fromisoformat(start_date) - timedelta(days=1)
+        start_date = (end_date - timedelta(days=config.EXTRA_SEARCH_DAYS - 1)).isoformat()
+        print("Fewer than", config.MIN_PAPERS_PER_EMAIL, "new papers; searching", start_date, "to", end_date)
+        new_count += collect(start_date, end_date.isoformat(), today)
+        steps += 1
 
     email_status = send_unsent_papers(today)
 
     storage.save_last_run_date(today)
 
     print()
-    print("Papers found:     ", len(works))
-    print("Unique papers:    ", len(papers))
     print("New papers saved: ", new_count, "->", config.CSV_FILE)
     print("Email:            ", email_status)
     print("Last run date:    ", today)
