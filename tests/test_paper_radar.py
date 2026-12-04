@@ -395,10 +395,10 @@ def test_app():
         app.text_input[0].input("crops").run()
         assert "Showing 1 of 2 papers" in app.caption[1].value
 
-        app.text_input[1].input("new@example.com").run()
+        app.text_input[1].input("new@example.com")  # form fields are sent when Subscribe is clicked
         app.button[0].click().run()
         assert "is subscribed" in app.success[0].value
-        app.text_input[1].input("new@example.com").run()
+        app.text_input[1].input("new@example.com")  # form fields are sent when Subscribe is clicked
         app.button[0].click().run()
         assert "already subscribed" in app.error[0].value
     finally:
